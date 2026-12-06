@@ -49,6 +49,14 @@ jobs:
           fi
           apt-get update
 
+      # RcppParallel >= 6.2.0 builds its bundled oneTBB with cmake on every
+      # platform (static, -DEMSCRIPTEN=1 on wasm) and fails to configure without it.
+      - name: Make sure cmake is installed
+        shell: bash
+        run: |
+          command -v cmake >/dev/null || apt-get install -y --no-install-recommends cmake
+          cmake --version
+
       # The v0.6.0 image ships pkgdepends 0.9.1, whose resolver fails every
       # add_pkg() with "`nrow(out)` must equal `1`" (r-lib/pkgdepends#462).
       # webR's own image pins this tag, but only after v0.6.0 was cut. Installed
@@ -599,12 +607,18 @@ jobs:
           library(rwasm)
           repo <- "/github/workspace/repo"
 
+          # Built from CRAN although upstream serves them, because upstream's
+          # version is too old for a package we serve. This repo comes first in
+          # webR's repos, so ours is the one that installs.
+          # - RcppParallel: upstream stops at 5.1.11-2, and qs2 >= 0.4.0
+          #   (mirt -> SimDesign -> qs2) needs >= 6.1.1. qs2 is the only
+          #   package in the app's dependency closure that uses it.
+          newer <- c("RcppParallel")
+
           pkgs <- c(
             "quadprog",
-            # Pinned: qs2 >= 0.4.0 needs RcppParallel >= 6.1.1, and every wasm
-            # repo stops at 5.1.11-2, so the built binary fails to load. 0.2.2
-            # takes any RcppParallel. Unpin once a newer one is in r-wasm.
-            "url::https://cran.r-project.org/src/contrib/Archive/qs2/qs2_0.2.2.tar.gz",
+            newer,
+            "qs2",
             rootSolve_shim(),
             brunnermunzel_shim(),
             "nanonext",
@@ -697,7 +711,7 @@ jobs:
           ok <- skipped <- failed <- character(0)
           for (p in build_set) {
             name <- pkg_name(p)
-            if (!is_special(p) && name %in% upstream) {
+            if (!is_special(p) && name %in% upstream && !name %in% newer) {
               cat(sprintf("\n===== %s available upstream - skipping =====\n", name))
               skipped <- c(skipped, name); next
             }
